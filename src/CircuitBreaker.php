@@ -106,13 +106,13 @@ class CircuitBreaker
 
     public function isOpen(): bool
     {
-        if ($this->getState() !== CircuitState::Open) {
+        $state = $this->getState();
+
+        if ($state !== CircuitState::Open) {
             return false;
         }
 
-        $openedAt = Cache::get($this->key('opened_at'));
-
-        if ($openedAt !== null && (now()->getTimestamp() - $openedAt) >= $this->timeout) {
+        if ($this->timedOut($state)) {
             $this->transitionTo(CircuitState::HalfOpen);
 
             return ! $this->isHalfOpen();
@@ -313,6 +313,11 @@ class CircuitBreaker
                 return false;
             }
 
+            // A failed probe may have reopened the circuit since isOpen() read the timeout.
+            if ($newState === CircuitState::HalfOpen && ! $this->timedOut($currentState)) {
+                return false;
+            }
+
             if ($currentState === CircuitState::Closed && $newState === CircuitState::Open) {
                 $this->forgetCandidate();
             }
@@ -349,6 +354,20 @@ class CircuitBreaker
         }
 
         return $changed;
+    }
+
+    /**
+     * Whether a circuit in the given state is open and has been for its timeout.
+     */
+    private function timedOut(CircuitState $state): bool
+    {
+        if ($state !== CircuitState::Open) {
+            return false;
+        }
+
+        $openedAt = Cache::get($this->key('opened_at'));
+
+        return $openedAt !== null && (now()->getTimestamp() - $openedAt) >= $this->timeout;
     }
 
     /**
