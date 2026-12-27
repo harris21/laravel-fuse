@@ -4,6 +4,7 @@ namespace Harris21\Fuse\Middleware;
 
 use Harris21\Fuse\CircuitBreaker;
 use Harris21\Fuse\Contracts\JobAwareRecoveryStrategy;
+use Harris21\Fuse\Enums\CircuitState;
 use Harris21\Fuse\HeldJob;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Queue\Jobs\SyncJob;
@@ -64,13 +65,17 @@ class CircuitBreakerMiddleware
      */
     private function admit(CircuitBreaker $breaker, ?HeldJob $held): string
     {
-        if ($breaker->isOpen()) {
+        // A failed probe on another worker can reopen the circuit after isOpen()
+        // returns, so only a circuit that still reads closed lets the job run.
+        $state = $breaker->isOpen() ? CircuitState::Open : $breaker->getState();
+
+        if ($state === CircuitState::Open) {
             $this->observeHeldJob($breaker, $held);
 
             return 'hold';
         }
 
-        if ($breaker->isHalfOpen()) {
+        if ($state === CircuitState::HalfOpen) {
             return $this->allowsAttempt($breaker, $held) ? 'probe' : 'hold';
         }
 
